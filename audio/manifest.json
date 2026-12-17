@@ -1,0 +1,5 @@
+{
+  "_readme": "Every Suno song used by Sandhour must be listed here. Audio files are NOT committed; they live as assets on the DRAFT GitHub Release tagged 'music-vault'. A song without a paid Suno plan (Pro or Premier) at download time must NOT be used.",
+  "release_tag": "music-vault",
+  "tracks": []
+}

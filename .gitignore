@@ -1,0 +1,35 @@
+# Dependencies & build output
+node_modules/
+out/
+build/
+dist/
+.remotion/
+*.log
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Stock media & music are NOT committed (commit manifests only)
+footage/**
+!footage/manifest.json
+!footage/README.md
+public/stock/
+cache/
+.cache/
+music/
+audio/**
+!audio/manifest.json
+!audio/README.md
+!audio/sfx-kit/
+!audio/sfx-kit/**
+
+# Rendered videos
+*.mp4
+*.mov
+*.webm
+*.mkv
+renders/

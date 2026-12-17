@@ -1,0 +1,118 @@
+name: Render Sandhour video
+
+on:
+  workflow_dispatch:
+    inputs:
+      composition:
+        description: "Remotion composition ID of the seamless 30–60 s visual loop"
+        required: true
+      songs:
+        description: "Space-separated song files (must be in audio/manifest.json and on the draft 'music-vault' release)"
+        required: true
+      slug:
+        description: "Short video slug, used for the release tag (e.g. dunes-of-amun)"
+        required: true
+      xfade:
+        description: "Crossfade between songs (seconds)"
+        default: "6"
+
+permissions:
+  contents: write   # needed to read the DRAFT music release and to publish the render release
+
+env:
+  COMPOSITION: ${{ inputs.composition }}
+  SONGS: ${{ inputs.songs }}
+  SLUG: ${{ inputs.slug }}
+  XFADE: ${{ inputs.xfade }}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340   # stay under the 6 h GitHub Actions job limit
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install Earshot
+        run: pip install "earshot @ git+https://github.com/Leonxlnx/earshot"
+
+      - name: Check music manifest (paid Suno plan only)
+        run: python3 scripts/check_music_manifest.py $SONGS
+
+      - name: Download songs from the DRAFT release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p music
+          REL_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft and .tag_name=="music-vault") | .id' | head -n1)
+          if [ -z "$REL_ID" ]; then echo "Draft release 'music-vault' not found"; exit 1; fi
+          for f in $SONGS; do
+            ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets?per_page=100" \
+              --jq ".[] | select(.name==\"$f\") | .id")
+            if [ -z "$ID" ]; then echo "Missing asset: $f"; exit 1; fi
+            gh api -H "Accept: application/octet-stream" \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$ID" > "music/$f"
+          done
+
+      - name: Fetch stock footage (cached, manifest only in git)
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          COVERR_API_KEY: ${{ secrets.COVERR_API_KEY }}
+        run: |
+          # Keys are read from env only. Never echo them.
+          if [ -f scripts/fetch_stock.py ]; then python3 scripts/fetch_stock.py; else echo "No fetch_stock.py yet, skipping"; fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Render visual loop (Remotion, short only)
+        run: npx remotion render "$COMPOSITION" out/loop.mp4 --gl=swangle
+
+      - name: Extend loop + crossfade songs (ffmpeg)
+        run: |
+          SONG_PATHS=""
+          for f in $SONGS; do SONG_PATHS="$SONG_PATHS music/$f"; done
+          python3 scripts/build_long.py --loop out/loop.mp4 --out "out/$SLUG.mp4" \
+            --xfade "$XFADE" $SONG_PATHS
+
+      - name: Write UPLOAD.txt
+        run: |
+          {
+            echo "TITLE:"
+            echo "(fill in: calm, poetic, no clickbait, unique per video)"
+            echo
+            echo "DESCRIPTION:"
+            echo "(2–3 poetic lines)"
+            echo
+            echo "Tracklist:"
+            cat tracklist.txt
+            echo
+            echo "TAGS:"
+            echo "ambient music, ancient ambience, desert ambience, study music, sleep music"
+            echo
+            echo "CREDITS:"
+            sed -n '/## CC-BY assets/,$p' CREDITS.md
+            echo
+            echo "ALTERED OR SYNTHETIC CONTENT: Music generated with Suno (paid plan). Tick YouTube's"
+            echo "'Altered or synthetic content' box if any realistic-looking scene is AI-generated."
+          } > out/UPLOAD.txt
+
+      - name: Publish GitHub Release (video + UPLOAD.txt)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "video-$SLUG-$GITHUB_RUN_NUMBER" \
+            "out/$SLUG.mp4" out/UPLOAD.txt \
+            --title "$SLUG" --notes-file out/UPLOAD.txt
